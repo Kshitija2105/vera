@@ -3,7 +3,7 @@ import json, os, re, sys, time, urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import RLock
-from artifacts import artifact, fallback, insight
+from artifacts import artifact, fallback, insight, extra, NOUN
 from conversation_handlers import ConversationState, respond
 
 TABOO = ["guaranteed", "miracle", "100% safe", "best in city", "completely cure"]
@@ -71,7 +71,7 @@ def merchant_message(cat, m, t):
             why = f"your {metric} are {'up' if delta >= 0 else 'down'} {pct(delta)} over 7 days. {stats}."
             if p.get("is_expected_seasonal"): why += f" This dip is expected for the season ({human(p.get('season_note', ''))})."
             if p.get("likely_driver"): why += f" Likely driver: {human(p['likely_driver'])}."
-            return why, use + (" to keep the momentum" if delta >= 0 else " to win back enquiries"), "binary_yes_stop"
+            return why, use + f" to {'keep' if delta >= 0 else 'win back'} interest from {NOUN.get(m.get('category_slug'), 'customers')}", "binary_yes_stop"
     if k == "renewal_due" and p.get("days_remaining") is not None:
         return f"your {p.get('plan', '')} plan ends in {p['days_remaining']} days (₹{p.get('renewal_amount', 0):,}). {stats}.", "a one-page summary of what the plan delivered", "binary_yes_stop"
     if k == "winback_eligible" and p.get("days_since_expiry"):
@@ -82,6 +82,8 @@ def merchant_message(cat, m, t):
     if k == "ipl_match_today" and p.get("match"):
         note = digest_item(cat, {"top_item_id": "d_2026W17_ipl_window"})
         why = f"{p['match']} at {p.get('venue')} on {day(p.get('match_time_iso'))}."
+        if p.get("is_weeknight") is False:
+            return why, "a delivery-focused match post", "binary_yes_stop"
         if note: why += f" Category note: {note.get('title')}."
         return why, f"a match-day post" + (f" for your {offer}" if offer else ""), "binary_yes_stop"
     if k == "review_theme_emerged" and p.get("theme"):
@@ -91,6 +93,10 @@ def merchant_message(cat, m, t):
     if k == "competitor_opened" and p.get("competitor_name"):
         why = f"{p['competitor_name']} opened {p.get('distance_km')} km from you on {day(p.get('opened_date'))}, offering {p.get('their_offer')}."
         if offer: why += f" Yours is {offer}."
+        if m.get("category_slug") == "dentists":
+            risk = agg.get("high_risk_adult_count")
+            if risk: why += f" Your {risk} high-risk adult patients need continuity of care more than a lower price."
+            return why, "a patient-education post on your recall and preventive care approach", "binary_yes_stop"
         return why, "a post that leads with your strengths instead of a price cut", "binary_yes_stop"
     if k == "active_planning_intent" and p.get("intent_topic"):
         base = f" priced from your current {offer}" if offer else ""
@@ -172,6 +178,8 @@ def compose(category: dict, merchant: dict, trigger: dict, customer: dict | None
         sender = "merchant_on_behalf"
     else:
         why, help_, cta = merchant_message(category, merchant, trigger)
+        more = extra(category, merchant, trigger, digest_item(category, trigger.get("payload", {}), "seasonal" if trigger.get("kind") == "ipl_match_today" else None))
+        if more: why = f"{why} {more}"
         owner = ident.get("owner_first_name")
         hello = (f"Dr. {owner.removeprefix('Dr. ')}" if merchant.get("category_slug") == "dentists" else f"Hi {owner.removeprefix('Dr. ')}") if owner else f"Hi {ident.get('name', '')} team"
         hi = "hi" in ident.get("languages", [])

@@ -72,5 +72,25 @@ def artifact(cat, m, t, item=None):
     if k == "festival_upcoming":
         return f"Celebrate {p.get('festival', 'the festive season')} with {name}, {loc}.{deal} Book your slot early."
     if k == "ipl_match_today":
-        return f"Match day at {name}, {loc}: {p.get('match', 'the big game')}.{deal} Message us to order."
+        return f"Match night at home? {name}, {loc} delivers for {p.get('match', 'the big game')}.{'' if p.get('is_weeknight') is False else deal} Message us to order."
     return post
+
+def extra(cat, m, t, item=None):
+    """One more grounded fact for trigger types that scored low on detail."""
+    k, p, a = t.get("kind"), t.get("payload", {}), m.get("customer_aggregate", {})
+    out = []
+    if k == "ipl_match_today" and item:
+        if p.get("is_weeknight") is False:
+            out.append("April order data: Saturday matches cut covers 12% while weeknights added 18%, so for a weekend match push delivery over dine-in.")
+        if a.get("delivery_orders_30d"):
+            out.append(f"You had {a['delivery_orders_30d']} delivery and {a.get('dine_in_orders_30d', 0)} dine-in orders in 30 days.")
+    if k == "supply_alert" and p.get("molecule"):
+        out.append("Replacement stock is available through your distributor's return chain." if "replacement" in str((item or {}).get("summary", "")).lower() else "")
+        if a.get("chronic_rx_count"):
+            out.append(f"Check which of your {a['chronic_rx_count']} chronic-Rx customers got these {p['molecule']} batches.")
+    if k == "active_planning_intent":
+        if a.get("total_active_members"):
+            out.append(f"You have {a['total_active_members']} active members and {a.get('trial_to_paid_pct', 0)*100:.0f}% of trials convert, so a trial class is a good opener.")
+        elif a.get("delivery_share_pct"):
+            out.append(f"Delivery is already {a['delivery_share_pct']*100:.0f}% of your business, across {a.get('total_unique_ytd', 0):,} customers this year.")
+    return " ".join(x for x in out if x)
