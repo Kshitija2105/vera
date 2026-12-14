@@ -11,6 +11,7 @@ class ConversationState:
     flags: dict = field(default_factory=dict)   # shared across one merchant's conversations
     ended: bool = False
     artifact: str = ""
+    drafted: bool = False
 
 def has(pattern, text):
     return re.search(pattern, text, re.I) is not None
@@ -18,7 +19,7 @@ def has(pattern, text):
 STOP = r"\b(stop|unsubscribe|not interested|spam|useless|don'?t (message|contact)|band karo|mat bhej\w*|nahi chahiye|pareshan)\b"
 AUTO = r"thank you for (contacting|reaching)|will (respond|reply|get back)|automated (assistant|message|reply)|team tak pahuncha|jaankari ke liye|currently (unavailable|closed)|sampark karne ke liye"
 LATER = r"\b(later|busy|tomorrow|baad mein|kal|not now|abhi nahi|thodi der)\b"
-YES = r"\b(yes|yep|ok(ay)?|sure|go ahead|let'?s do|haan?|chalega|kar ?do|confirm|send it|proceed|theek hai|thik hai|bhej ?do|bhejo|ji|sounds good|please do|join|judrna|judna)\b"
+YES = r"\b(yes|yep|ok(ay)?|sure|go ahead|let'?s do|haan?|chalega|kar ?do|confirm|send it|proceed|theek hai|thik hai|bhej ?do|bhejo|sounds good|please do|join|judrna|judna)\b"
 OFF = r"\b(gst|tax|loan|income|legal|visa|electricity|rent)\b"
 
 def say(state, body, why, cta="open_ended"):
@@ -78,19 +79,21 @@ def respond(state: ConversationState, merchant_message: str) -> dict:
         return say(state, "That one is outside what I can help with; your CA or the relevant expert is the right person. On your listing, reply YES and I'll send the draft here.", "Decline off-topic, return to task.", "binary_yes_stop")
     if has(LATER, msg):
         return {"action": "wait", "wait_seconds": 86400 if has(r"tomorrow|kal", msg) else 3600, "rationale": "Merchant asked for time."}
-    if state.flags.get("drafted") and has(r"\b(change|edit|add|remove|instead|badal\w*)\b", msg):
-        return say(state, f"Noted your change: \"{msg[:150]}\". I'll apply it before anything is published. Reply CONFIRM to approve with this change.", "Capture the edit.", "binary_confirm_cancel")
-    if has(r"\b(no|nahi|nope)\b", msg) and not has(YES, msg):
+    if len(msg.split()) <= 5 and has(r"\b(no|nahi|nope)\b", msg) and not has(r"no (problem|issue|worries)", msg):
         return end(state, "Merchant declined; closing politely.")
+    if state.drafted and has(r"\b(change|edit|add|remove|instead|badal\w*)\b", msg):
+        return say(state, f"Noted your change: \"{msg[:150]}\". I'll apply it before anything is published. Reply CONFIRM to approve with this change.", "Capture the edit.", "binary_confirm_cancel")
     if has(LATER, msg):
         return {"action": "wait", "wait_seconds": 86400 if has(r"tomorrow|kal", msg) else 3600, "rationale": "Merchant asked for time."}
     if has(YES, msg):
-        if state.flags.get("drafted"):
-            state.flags["drafted"] = False
+        if state.drafted:
+            state.drafted = False
             return say(state, "Confirmed, marked as approved. Next step is publishing; I'll update you here once it is live.", "Approval captured; nothing claimed as published.", "none")
-        state.flags["drafted"] = True
+        state.drafted = True
+        if has(r"\b(haan|hai|karo|bhej\w*|kar ?do|theek|thik|chalega|mujhe)\b", msg):
+            return say(state, f"Badhiya, yeh raha draft:\n\n\"{draft(state)}\"\n\nCONFIRM reply karein, ya changes bhejein.", "Action mode, in the merchant's language.", "binary_confirm_cancel")
         return say(state, f"Great, here is the draft:\n\n\"{draft(state)}\"\n\nReply CONFIRM to proceed, or send me your edits.", "Commitment given: move straight to action.", "binary_confirm_cancel")
     if "?" in msg:
         return say(state, "I don't have a verified answer to that in your details, so I won't guess. Reply YES and I'll send the draft here to review meanwhile.", "Honest about missing data.", "binary_yes_stop")
-    state.flags["drafted"] = True
+    state.drafted = True
     return say(state, f"Got it: \"{msg[:120]}\". Here is a draft to start from:\n\n\"{draft(state)}\"\n\nReply CONFIRM, or tell me what to change.", "Turn the merchant's input into an artifact.", "binary_confirm_cancel")

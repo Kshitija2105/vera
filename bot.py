@@ -3,7 +3,7 @@ import json, os, re, sys, time, urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import RLock
-from artifacts import artifact, fallback
+from artifacts import artifact, fallback, insight
 from conversation_handlers import ConversationState, respond
 
 TABOO = ["guaranteed", "miracle", "100% safe", "best in city", "completely cure"]
@@ -34,6 +34,7 @@ def digest_item(cat, p, kind=None):
 def merchant_message(cat, m, t):
     """Returns (why_now, offer_of_help, cta_type)."""
     k, p = t.get("kind", ""), t.get("payload", {})
+    k = {"category_research_digest_release": "research_digest", "scheduled_recurring": "curious_ask_due"}.get(k, k)
     perf, peer = m.get("performance", {}), cat.get("peer_stats", {})
     agg = m.get("customer_aggregate", {})
     live = [o["title"] for o in m.get("offers", []) if o.get("status") == "active"]
@@ -108,8 +109,11 @@ def merchant_message(cat, m, t):
         return (f"it's been {gap} days since we spoke. " if gap else "a quick check-in. ") + stats + ".", use, "binary_yes_stop"
     if p.get("placeholder") or not p:
         return fallback(cat, m, t)
-    topic = "; ".join(f"{human(a)}: {human(b)}" for a, b in p.items() if isinstance(b, (str, int, float)))
-    return f"{human(k)}{' (' + topic + ')' if topic else ''}. {stats}.", use, "binary_yes_stop"
+    it = digest_item(cat, p)
+    facts = f"{it.get('title')} ({it.get('source', 'category digest')})" if it else ", ".join(
+        f"{human(x)} {human(y)}" for x, y in p.items()
+        if isinstance(y, (str, int, float)) and x not in ("category", "merchant_id", "placeholder") and not x.endswith("_id"))
+    return f"heads up on {human(k)}{': ' + facts if facts else ''}. For you: {insight(cat, m)}.", use, "binary_yes_stop"
 
 def customer_message(cat, m, t, c):
     k, p = t.get("kind", ""), t.get("payload", {})
@@ -119,7 +123,9 @@ def customer_message(cat, m, t, c):
     reason = CUSTOMER_KINDS.get(k, "a quick update")
     if k == "chronic_refill_due" and m.get("category_slug") != "pharmacies":
         reason = "a follow-up may be due"  # trigger does not fit this category
-    body = f"Hi {ci.get('name', '')}, {name} here: {reason}."
+    body = f"{'Namaste' if hi else 'Hi'} {ci.get('name', '')}, {name} here: {reason}."
+    last = c.get("relationship", {}).get("last_visit")
+    if last and k in ("recall_due", "customer_lapsed_soft", "customer_lapsed_hard"): body += f" Your last visit was on {day(last)}."
     if p.get("service_due"): body += f" Your {human(p['service_due'])} is due around {day(p.get('due_date'))}."
     if p.get("molecule_list") and m.get("category_slug") == "pharmacies":
         body += f" {', '.join(p['molecule_list'])} run out around {day(p.get('stock_runs_out_iso'))}."
@@ -209,12 +215,13 @@ def on_tick(b):
         m, cid = get("merchant", mid), t.get("customer_id")
         cat = m and get("category", m.get("category_slug"))
         cust = get("customer", cid) if cid else None
-        flags = MERCHANTS.setdefault(mid, {})
-        if not cat or mid in used or flags.get("opted_out") or (cid and (not cust or not may_contact(cust))):
+        flags = MERCHANTS.setdefault((mid, cid), {})
+        if not cat or mid in used or flags.get("opted_out") or MERCHANTS.get((mid, None), {}).get("opted_out") or (cid and (not cust or not may_contact(cust))):
             continue
         out = compose(cat, m, t, cust)
-        if out["suppression_key"] in SENT: continue
-        SENT.add(out["suppression_key"]); used.add(mid)
+        key = (mid, cid, out["suppression_key"])
+        if key in SENT: continue
+        SENT.add(key); used.add(mid)
         conv = f"conv_{mid}_{tid}"
         CONVS[conv] = ConversationState(m, cust, t, [("bot", out["body"])], flags,
                                        artifact=artifact(cat, m, t, digest_item(cat, t.get("payload", {}))))
@@ -226,7 +233,7 @@ def on_tick(b):
 def on_reply(b):
     cid, mid = b.get("conversation_id"), b.get("merchant_id")
     if cid not in CONVS:
-        CONVS[cid] = ConversationState(get("merchant", mid) or {}, get("customer", b.get("customer_id")), {}, [], MERCHANTS.setdefault(mid, {}))
+        CONVS[cid] = ConversationState(get("merchant", mid) or {}, get("customer", b.get("customer_id")), {}, [], MERCHANTS.setdefault((mid, b.get("customer_id")), {}))
     return 200, respond(CONVS[cid], b.get("message", ""))
 
 class Handler(BaseHTTPRequestHandler):
