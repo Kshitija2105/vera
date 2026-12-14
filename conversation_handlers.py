@@ -10,14 +10,15 @@ class ConversationState:
     turns: list = field(default_factory=list)   # (role, text)
     flags: dict = field(default_factory=dict)   # shared across one merchant's conversations
     ended: bool = False
+    artifact: str = ""
 
 def has(pattern, text):
     return re.search(pattern, text, re.I) is not None
 
-STOP = r"\b(stop|unsubscribe|not interested|spam|useless|don'?t (message|contact)|band karo|mat bhej\w*)\b"
-AUTO = r"thank you for (contacting|reaching)|will (respond|reply|get back)|automated (assistant|message|reply)|team tak pahuncha|jaankari ke liye"
-LATER = r"\b(later|busy|tomorrow|baad mein|kal|not now)\b"
-YES = r"\b(yes|yep|ok(ay)?|sure|go ahead|let'?s do|haan?|chalega|kar ?do|confirm|send it|proceed|join|judrna|judna)\b"
+STOP = r"\b(stop|unsubscribe|not interested|spam|useless|don'?t (message|contact)|band karo|mat bhej\w*|nahi chahiye|pareshan)\b"
+AUTO = r"thank you for (contacting|reaching)|will (respond|reply|get back)|automated (assistant|message|reply)|team tak pahuncha|jaankari ke liye|currently (unavailable|closed)|sampark karne ke liye"
+LATER = r"\b(later|busy|tomorrow|baad mein|kal|not now|abhi nahi|thodi der)\b"
+YES = r"\b(yes|yep|ok(ay)?|sure|go ahead|let'?s do|haan?|chalega|kar ?do|confirm|send it|proceed|theek hai|thik hai|bhej ?do|bhejo|ji|sounds good|please do|join|judrna|judna)\b"
 OFF = r"\b(gst|tax|loan|income|legal|visa|electricity|rent)\b"
 
 def say(state, body, why, cta="open_ended"):
@@ -31,6 +32,8 @@ def end(state, why):
     return {"action": "end", "rationale": why}
 
 def draft(state):
+    if state.artifact:
+        return state.artifact
     m = state.merchant
     i = m.get("identity", {})
     offer = next((o["title"] for o in m.get("offers", []) if o.get("status") == "active"), None)
@@ -58,6 +61,10 @@ def respond(state: ConversationState, merchant_message: str) -> dict:
         return end(state, "Auto-reply three times; exiting.")
     state.flags["auto"] = 0
 
+    offers = [o["title"] for o in state.merchant.get("offers", []) if o.get("status") == "active"]
+    if offers and has(r"\b(price|cost|charges?|kitna|how much|rate)\b", msg):
+        return say(state, f"Current offer: {', '.join(offers)}. Reply YES to go ahead, or STOP.", "Answer from the offer list.", "binary_yes_stop")
+
     if state.customer:
         if msg in ("1", "2"):
             return say(state, f"Noted, you chose option {msg}. The team will confirm your slot shortly.", "Slot preference captured.", "none")
@@ -69,6 +76,10 @@ def respond(state: ConversationState, merchant_message: str) -> dict:
 
     if has(OFF, msg):
         return say(state, "That one is outside what I can help with; your CA or the relevant expert is the right person. On your listing, reply YES and I'll send the draft here.", "Decline off-topic, return to task.", "binary_yes_stop")
+    if has(LATER, msg):
+        return {"action": "wait", "wait_seconds": 86400 if has(r"tomorrow|kal", msg) else 3600, "rationale": "Merchant asked for time."}
+    if state.flags.get("drafted") and has(r"\b(change|edit|add|remove|instead|badal\w*)\b", msg):
+        return say(state, f"Noted your change: \"{msg[:150]}\". I'll apply it before anything is published. Reply CONFIRM to approve with this change.", "Capture the edit.", "binary_confirm_cancel")
     if has(r"\b(no|nahi|nope)\b", msg) and not has(YES, msg):
         return end(state, "Merchant declined; closing politely.")
     if has(LATER, msg):

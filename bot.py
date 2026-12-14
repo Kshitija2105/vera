@@ -3,6 +3,7 @@ import json, os, re, sys, time, urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import RLock
+from artifacts import artifact, fallback
 from conversation_handlers import ConversationState, respond
 
 TABOO = ["guaranteed", "miracle", "100% safe", "best in city", "completely cure"]
@@ -64,7 +65,8 @@ def merchant_message(cat, m, t):
     if k in ("perf_dip", "perf_spike", "seasonal_perf_dip"):
         metric = p.get("metric") or ("calls" if "calls_pct" in perf.get("delta_7d", {}) else "views")
         delta = p.get("delta_pct", perf.get("delta_7d", {}).get(f"{metric}_pct"))
-        if delta is not None:
+        fits = delta is not None and not (k == "perf_dip" and delta > 0) and not (k == "perf_spike" and delta < 0)
+        if fits:
             why = f"your {metric} are {'up' if delta >= 0 else 'down'} {pct(delta)} over 7 days. {stats}."
             if p.get("is_expected_seasonal"): why += f" This dip is expected for the season ({human(p.get('season_note', ''))})."
             if p.get("likely_driver"): why += f" Likely driver: {human(p['likely_driver'])}."
@@ -104,9 +106,10 @@ def merchant_message(cat, m, t):
     if k == "dormant_with_vera":
         gap = p.get("days_since_last_merchant_message")
         return (f"it's been {gap} days since we spoke. " if gap else "a quick check-in. ") + stats + ".", use, "binary_yes_stop"
-    # Unknown or placeholder trigger: use only the merchant's own numbers.
-    topic = "" if p.get("placeholder") else "; ".join(f"{human(a)}: {human(b)}" for a, b in p.items() if isinstance(b, (str, int, float)))
-    return f"{human(k)} update{' (' + topic + ')' if topic else ''}. {stats}.", use, "binary_yes_stop"
+    if p.get("placeholder") or not p:
+        return fallback(cat, m, t)
+    topic = "; ".join(f"{human(a)}: {human(b)}" for a, b in p.items() if isinstance(b, (str, int, float)))
+    return f"{human(k)}{' (' + topic + ')' if topic else ''}. {stats}.", use, "binary_yes_stop"
 
 def customer_message(cat, m, t, c):
     k, p = t.get("kind", ""), t.get("payload", {})
@@ -167,7 +170,7 @@ def compose(category: dict, merchant: dict, trigger: dict, customer: dict | None
         hello = (f"Dr. {owner.removeprefix('Dr. ')}" if merchant.get("category_slug") == "dentists" else f"Hi {owner.removeprefix('Dr. ')}") if owner else f"Hi {ident.get('name', '')} team"
         hi = "hi" in ident.get("languages", [])
         if cta == "open_ended":
-            close = f"Reply karein, main {help_} bana doongi." if hi else f"Reply and I'll prepare {help_}."
+            close = f"Bas reply karein. I'll prepare {help_}." if hi else f"Reply and I'll prepare {help_}."
         else:
             close = f"Want {help_}? Reply YES, main ready kar doongi, ya STOP." if hi else f"Want {help_}? Reply YES or STOP."
         body, sender = f"{hello}, {why} {close}", "vera"
@@ -213,7 +216,8 @@ def on_tick(b):
         if out["suppression_key"] in SENT: continue
         SENT.add(out["suppression_key"]); used.add(mid)
         conv = f"conv_{mid}_{tid}"
-        CONVS[conv] = ConversationState(m, cust, t, [("bot", out["body"])], flags)
+        CONVS[conv] = ConversationState(m, cust, t, [("bot", out["body"])], flags,
+                                       artifact=artifact(cat, m, t, digest_item(cat, t.get("payload", {}))))
         actions.append({"conversation_id": conv, "merchant_id": mid, "customer_id": cid, "trigger_id": tid,
                         "template_name": f"vera_{t.get('kind')}_v1", "template_params": [m.get("identity", {}).get("name", ""), out["body"]], **out})
         if len(actions) == 20: break
