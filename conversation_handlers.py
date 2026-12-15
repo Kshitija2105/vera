@@ -20,7 +20,7 @@ STOP = r"\b(stop|unsubscribe|not interested|spam|useless|don'?t (message|contact
 AUTO = r"thank you for (contacting|reaching)|will (respond|reply|get back)|automated (assistant|message|reply)|team tak pahuncha|jaankari ke liye|currently (unavailable|closed)|sampark karne ke liye"
 LATER = r"\b(later|busy|tomorrow|baad mein|kal|not now|abhi nahi|thodi der)\b"
 YES = r"\b(yes|yep|ok(ay)?|sure|go ahead|let'?s do|haan?|chalega|kar ?do|confirm|send it|proceed|theek hai|thik hai|bhej ?do|bhejo|sounds good|please do|join|judrna|judna)\b"
-OFF = r"\b(gst|tax|loan|income|legal|visa|electricity|rent)\b"
+OFF = r"\b(gst|tax|loan|income|legal|visa|electricity|rent|accounts?|accounting|salary|hiring)\b"
 
 def say(state, body, why, cta="open_ended"):
     if any(r == "bot" and t == body for r, t in state.turns):
@@ -81,6 +81,22 @@ def respond(state: ConversationState, merchant_message: str) -> dict:
         return {"action": "wait", "wait_seconds": 86400 if has(r"tomorrow|kal", msg) else 3600, "rationale": "Merchant asked for time."}
     if len(msg.split()) <= 5 and has(r"\b(no|nahi|nope)\b", msg) and not has(r"no (problem|issue|worries)", msg):
         return end(state, "Merchant declined; closing politely.")
+    def reason():
+        first = next((t for r, t in state.turns if r == "bot"), "")
+        return first.split(" Want ")[0].split(" Bas reply")[0][:330]
+    if has(r"\b(who are you|aap kaun|kaun ho)\b", msg):
+        return say(state, "I'm Vera, magicpin's assistant for merchants. I flagged this from your own listing data. Reply YES and I'll send the draft.", "Identify honestly.", "binary_yes_stop")
+    if has(r"\b(call me|phone me|call karo|call kar)\b", msg):
+        return say(state, "I can't place calls from here, but I can do everything over this chat. Reply YES and I'll send the draft now.", "Stay within what is possible.", "binary_yes_stop")
+    if has(r"\b(discount|cheaper|lower the price)\b", msg):
+        o = ", ".join(offers) or "none live"
+        return say(state, f"I can't change prices from here. Your live offers: {o}. Want the draft built on these? Reply YES.", "Ground in current offers.", "binary_yes_stop")
+    if has(r"(not sure|how (will|does|do)|\bwhy\b|trust|expensive|costly|mehnga|wrong|galat|not (down|true)|proof|worth)", msg) and not has(r"\b(yes|haan)\b", msg):
+        return say(state, f"Fair question. The basis: {reason()} Reply YES and I'll send the draft, or tell me what looks off.", "Answer the doubt from the data.", "binary_yes_stop")
+    if has(r"\b(details|more info|explain|samjhao|tell me more)\b", msg) and state.artifact:
+        return say(state, f"Here are the details:\n\n{state.artifact}\n\nReply CONFIRM to proceed, or tell me what to change.", "Provide the artifact.", "binary_confirm_cancel")
+    if has(r"already (did|done|have|posted)|pehle se", msg):
+        return say(state, "Good, then you're a step ahead. I'll leave this one alone; message me whenever you want the next idea.", "Acknowledge and close the loop.", "none")
     if state.drafted and has(r"\b(change|edit|add|remove|instead|badal\w*)\b", msg):
         return say(state, f"Noted your change: \"{msg[:150]}\". I'll apply it before anything is published. Reply CONFIRM to approve with this change.", "Capture the edit.", "binary_confirm_cancel")
     if has(LATER, msg):

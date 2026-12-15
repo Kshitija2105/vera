@@ -3,7 +3,7 @@ import json, os, re, sys, time, urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import RLock
-from artifacts import artifact, fallback, insight, extra, NOUN
+from artifacts import artifact, fallback, insight, extra, NOUN, STAKES
 from conversation_handlers import ConversationState, respond
 
 TABOO = ["guaranteed", "miracle", "100% safe", "best in city", "completely cure"]
@@ -82,8 +82,6 @@ def merchant_message(cat, m, t):
     if k == "ipl_match_today" and p.get("match"):
         note = digest_item(cat, {"top_item_id": "d_2026W17_ipl_window"})
         why = f"{p['match']} at {p.get('venue')} on {day(p.get('match_time_iso'))}."
-        if p.get("is_weeknight") is False:
-            return why, "a delivery-focused match post", "binary_yes_stop"
         if note: why += f" Category note: {note.get('title')}."
         return why, f"a match-day post" + (f" for your {offer}" if offer else ""), "binary_yes_stop"
     if k == "review_theme_emerged" and p.get("theme"):

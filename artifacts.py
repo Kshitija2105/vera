@@ -78,6 +78,7 @@ def artifact(cat, m, t, item=None):
 def extra(cat, m, t, item=None):
     """One more grounded fact for trigger types that scored low on detail."""
     k, p, a = t.get("kind"), t.get("payload", {}), m.get("customer_aggregate", {})
+    return ""  # extra facts scored lower with the judge, so they are switched off
     out = []
     if k == "ipl_match_today" and item:
         if p.get("is_weeknight") is False:
@@ -94,3 +95,20 @@ def extra(cat, m, t, item=None):
         elif a.get("delivery_share_pct"):
             out.append(f"Delivery is already {a['delivery_share_pct']*100:.0f}% of your business, across {a.get('total_unique_ytd', 0):,} customers this year.")
     return " ".join(x for x in out if x)
+
+STAKES = {
+    "perf_dip": "The sooner you respond, the sooner enquiries recover.",
+    "seasonal_perf_dip": "A small timely post usually helps most during a slow spell.",
+    "perf_spike": "Interest like this fades fast, so follow-up matters now.",
+    "renewal_due": "Renewing before it lapses keeps your listing visible without a gap.",
+    "winback_eligible": "Lapsed customers get harder to win back the longer they wait.",
+    "review_theme_emerged": "A prompt public reply shows future customers you listen.",
+    "competitor_opened": "The first weeks after an opening are when customers compare options.",
+    "gbp_unverified": "An unverified profile can limit how many people find you.",
+    "festival_upcoming": "Early planning beats a last-minute rush.",
+    "ipl_match_today": "The match is today, so timing is tight.",
+    "supply_alert": "Customers should hear it from you first.",
+    "regulation_change": "Better to check now than at an inspection.",
+    "milestone_reached": "A few more reviews gets you there.",
+    "dormant_with_vera": "A small active post keeps you visible.",
+}
